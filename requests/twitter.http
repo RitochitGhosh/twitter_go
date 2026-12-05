@@ -1,0 +1,120 @@
+@base = http://localhost:8082
+
+### Sign up
+# @name rito
+POST {{base}}/users
+Content-Type: application/json
+
+{ "handle": "rito" }
+
+### Sign up
+# @name tamo
+POST {{base}}/users
+Content-Type: application/json
+
+{ "handle": "tamo" }
+
+### Rito posts
+# @name first
+POST {{base}}/posts
+Authorization: Bearer {{rito.response.body.token}}
+Content-Type: application/json
+
+{ "body": "Hello world!" }
+
+
+### Rito posts again
+# @name second
+POST {{base}}/posts
+Authorization: Bearer {{rito.response.body.token}}
+Content-Type: application/json
+
+{ "body": "Developing this sitting here in cse lab" }
+
+
+### A post without a token
+# @name anonymous
+POST {{base}}/posts
+Content-Type: application/json
+
+{ "body": "Who am I?" }
+
+### rito's post, newest first
+# @name list
+GET {{base}}/users/rito/posts
+
+### A third user
+# @name antara
+POST {{base}}/users
+Content-Type: application/json
+
+{ "handle": "antara" }
+
+### Antara follows rito
+# @name followRito
+POST {{base}}/users/rito/follow
+Authorization: Bearer {{antara.response.body.token}}
+
+### And she follows tamo
+# @name followTamo
+POST {{base}}/users/tamo/follow
+Authorization: Bearer {{antara.response.body.token}}
+
+### Nobody by that name
+# @name nobody
+POST {{base}}/users/anonymous/follow
+Authorization: Bearer {{antara.response.body.token}}
+
+### Antara unfollows tamo
+# @name unfollow
+DELETE {{base}}/users/tamo/follow
+Authorization: Bearer {{antara.response.body.token}}
+
+### Antara follows herself
+# @name herself
+POST {{base}}/users/antara/follow
+Authorization: Bearer {{antara.response.body.token}}
+
+### Tamo posts
+# @name third
+POST {{base}}/posts
+Authorization: Bearer {{tamo.response.body.token}}
+Content-Type: application/json
+
+{ "body": "hey folks, I'm new at twitter" }
+
+### Rito posts once more
+# @name fourth
+POST {{base}}/posts
+Authorization: Bearer {{rito.response.body.token}}
+Content-Type: application/json
+
+{ "body": "somebody is listening now" }
+
+### Tamo posts while carol is reading
+# @name late
+POST {{base}}/posts
+Authorization: Bearer {{tamo.response.body.token}}
+Content-Type: application/json
+
+{ "body": "while you were reading" }
+
+### Antara's home feed, page one
+# @name page1
+GET {{base}}/feed?limit=2
+Authorization: Bearer {{antara.response.body.token}}
+
+### Page two
+# @name page2
+GET {{base}}/feed?limit=2&cursor={{page1.response.body.next_cursor}}
+Authorization: Bearer {{antara.response.body.token}}
+
+### Page three
+# @name page3
+GET {{base}}/feed?limit=2&cursor={{page2.response.body.next_cursor}}
+Authorization: Bearer {{antara.response.body.token}}
+
+### A cursor that isn't a post_id
+# @name badCursor
+GET {{base}}/feed?cursor=latest
+Authorization: Bearer {{antara.response.body.token}}
