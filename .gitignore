@@ -1,0 +1,19 @@
+# Build binaries
+/bin/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Go test binaries and coverage
+*.test
+*.out
+coverage.out
+
+# IDE and editor files
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
