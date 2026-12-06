@@ -58,9 +58,15 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	rows, _ := h.db.Query(r.Context(),
 		`SELECT p.id, u.handle, p.body, p.created_at
 		FROM follows f
-		JOIN posts p ON p.user_id = f.followee_id
+		CROSS JOIN LATERAL (
+			SELECT id, user_id, body, created_at
+			FROM posts
+			WHERE user_id = f.followee_id and id < $2
+			ORDER BY id DESC
+			LIMIT $3
+		) p
 		JOIN users u on u.id = p.user_id
-		WHERE f.follower_id = $1 and p.id < $2
+		WHERE f.follower_id = $1
 		ORDER BY p.id DESC
 		LIMIT $3`, users.ID(r.Context()), cursor, limit + 1)
 

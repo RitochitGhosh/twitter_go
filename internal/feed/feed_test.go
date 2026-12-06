@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/RitochitGhosh/twitter/internal/feed"
-	"github.com/RitochitGhosh/twitter/internal/platform/testdb"
+	"github.com/RitochitGhosh/twitter/internal/platfrom/testdb"
 	"github.com/RitochitGhosh/twitter/internal/posts"
 	"github.com/RitochitGhosh/twitter/internal/users"
 )
