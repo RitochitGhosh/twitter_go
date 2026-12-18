@@ -1,3 +1,4 @@
+// Package testdb gives integration tests a real Postgres database, and a real Redis.
 package testdb
 
 import (
@@ -6,9 +7,11 @@ import (
 	"testing"
 
 	"github.com/RitochitGhosh/twitter/internal/platfrom/postgres"
+	"github.com/RitochitGhosh/twitter/internal/platfrom/redisx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 // The compose Postgres (make up). Tests gets a database of their own, never the one the API uses.
@@ -50,4 +53,22 @@ func New(t *testing.T) *pgxpool.Pool {
 	}
 
 	return pool
+}
+
+// Redis returns a client on database 1 of the Compose Redis, emptied. The API uses database 0.
+func Redis(t *testing.T) *redis.Client {
+    t.Helper()
+    ctx := context.Background()
+
+    rdb, err := redisx.Connect(ctx, "redis://localhost:6380/1")
+    if err != nil {
+        t.Fatalf("connect to redis (did you make it up?): %v", err)
+    }
+
+    t.Cleanup(func() { rdb.Close() })
+    if err := rdb.FlushDB(ctx).Err(); err != nil {
+        t.Fatalf("empty redis database 1: %v", err)
+    }
+
+    return rdb
 }

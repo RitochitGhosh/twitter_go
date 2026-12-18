@@ -48,6 +48,12 @@ func (h *Handler) Follow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Author followed a new person. So we must invalidate existing timeline of the author to include the new followee's post(s) if any.
+	if err := h.tl.Drop(r.Context(), ID(r.Context())); err != nil {
+		httpx.ServerError(w, r, err)
+		return
+	}
+
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -61,6 +67,12 @@ func (h *Handler) Unfollow(w http.ResponseWriter, r *http.Request) {
 		`DELETE FROM follows
 		WHERE follower_id = $1 and followee_id = $2`, ID(r.Context()), followee)
 	if err != nil {
+		httpx.ServerError(w, r, err)
+		return
+	}
+
+	// Author unfollowed a person. So we must invalidate existing timeline of the author to exclude the post(s) of the former followee if any.
+	if err := h.tl.Drop(r.Context(), ID(r.Context())); err != nil {
 		httpx.ServerError(w, r, err)
 		return
 	}

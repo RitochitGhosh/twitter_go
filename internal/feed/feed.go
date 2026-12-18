@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/RitochitGhosh/twitter/internal/platfrom/httpx"
+	"github.com/RitochitGhosh/twitter/internal/timeline"
 	"github.com/RitochitGhosh/twitter/internal/users"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,10 +30,11 @@ type Page struct {
 
 type Handler struct {
 	db *pgxpool.Pool
+	tl *timeline.Store
 }
 
-func New(db *pgxpool.Pool) *Handler {
-	return &Handler{db: db}
+func New(db *pgxpool.Pool, tl *timeline.Store) *Handler {
+	return &Handler{db: db, tl: tl}
 }
 
 // List returns a page of the caller's home feed, newest first.
@@ -55,20 +57,18 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		cursor = id
 	}
 
+	ids, err := h.tl.Page(r.Context(), users.ID(r.Context()), cursor, limit + 1)
+	if err != nil {
+		httpx.ServerError(w, r, err)
+		return
+	}
+
 	rows, _ := h.db.Query(r.Context(),
 		`SELECT p.id, u.handle, p.body, p.created_at
-		FROM follows f
-		CROSS JOIN LATERAL (
-			SELECT id, user_id, body, created_at
-			FROM posts
-			WHERE user_id = f.followee_id and id < $2
-			ORDER BY id DESC
-			LIMIT $3
-		) p
+		FROM posts p
 		JOIN users u on u.id = p.user_id
-		WHERE f.follower_id = $1
-		ORDER BY p.id DESC
-		LIMIT $3`, users.ID(r.Context()), cursor, limit + 1)
+		WHERE p.id = ANY($1)
+		ORDER BY p.id DESC`, ids)
 
 	posts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Post])
 	if err != nil {

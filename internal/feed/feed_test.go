@@ -1,6 +1,7 @@
 package feed_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,18 +13,22 @@ import (
 	"github.com/RitochitGhosh/twitter/internal/feed"
 	"github.com/RitochitGhosh/twitter/internal/platfrom/testdb"
 	"github.com/RitochitGhosh/twitter/internal/posts"
+	"github.com/RitochitGhosh/twitter/internal/timeline"
 	"github.com/RitochitGhosh/twitter/internal/users"
+	"github.com/redis/go-redis/v9"
 )
 
 // client talks to a real server on a real database, for one test
 type client struct {
 	t   *testing.T
 	url string
+	rdb *redis.Client
 }
 
 func newClient(t *testing.T) *client {
-	db := testdb.New(t)
-	u, p, f := users.New(db), posts.New(db), feed.New(db)
+	db, rdb := testdb.New(t), testdb.Redis(t)
+	tl := timeline.New(db, rdb)
+	u, p, f := users.New(db, tl), posts.New(db, tl), feed.New(db, tl)
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /users", u.Create)
@@ -33,18 +38,18 @@ func newClient(t *testing.T) *client {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	return &client{t: t, url: srv.URL}
+	return &client{t: t, url: srv.URL, rdb: rdb}
 }
 
 // call sends one resquest, checks the status, and decodes a JSON answer into out (unless out is nil).
 func (c *client) call(method, path, token, body string, want int, out any) {
 	c.t.Helper()
-	req, err := http.NewRequest(method, c.url + path, strings.NewReader(body))
+	req, err := http.NewRequest(method, c.url+path, strings.NewReader(body))
 	if err != nil {
 		c.t.Fatalf("request url: %v", err)
 	}
 
-	req.Header.Set("Authorization", "Bearer " + token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		c.t.Fatalf("client request: %v", err)
@@ -79,7 +84,7 @@ func TestFeedPaging(t *testing.T) {
 	c.call("POST", "/users/rito/follow", antaraToken, "", http.StatusNoContent, nil)
 	c.call("POST", "/users/tamo/follow", antaraToken, "", http.StatusNoContent, nil)
 	for i, token := range []string{ritoToken, tamoToken, ritoToken, tamoToken, antaraToken} {
-		c.call("POST", "/posts", token, fmt.Sprintf(`{"body": "Posting post_no: %d"}`, i + 1), http.StatusCreated, nil)
+		c.call("POST", "/posts", token, fmt.Sprintf(`{"body": "Posting post_no: %d"}`, i+1), http.StatusCreated, nil)
 	}
 
 	var got []int64
@@ -99,5 +104,44 @@ func TestFeedPaging(t *testing.T) {
 
 	if want := []int64{4, 3, 2, 1}; !slices.Equal(got, want) {
 		t.Fatalf("feed ids = %v, want %v", got, want)
+	}
+}
+
+func TestTimeline(t *testing.T) {
+	c := newClient(t)
+	ctx := context.Background()
+	ritoToken, tamoToken := c.signup("rito"), c.signup("tamo")
+	c.call("POST", "/users/rito/follow", tamoToken, "", http.StatusNoContent, nil)
+	post := func(token string) {
+		c.call("POST", "/posts", token, `{"body": "hello"}`, http.StatusCreated, nil)
+	}
+	post(ritoToken)
+	post(ritoToken)
+
+	// Tamo has never read his feed, so those two posts must not start a timeline for him.
+	if n := c.rdb.Exists(ctx, "timeline:2").Val(); n != 0 {
+		t.Fatalf("a post started a timeline for a reader who has none.")
+	}
+
+	// His first read builds it, with both posts.
+	var tamoPage feed.Page
+	c.call("GET", "/feed", tamoToken, "", http.StatusOK, &tamoPage)
+	if len(tamoPage.Posts) != 2 {
+		t.Fatalf("first read: %d, posts, want 2", len(tamoPage.Posts))
+	}
+
+	// From now on, a new post reaches it. The zero is the marker.
+	post(ritoToken)
+	got := c.rdb.ZRange(ctx, "timeline:2", 0, -1).Val()
+	if want := []string{"0", "1", "2", "3"}; !slices.Equal(got, want) {
+		t.Fatalf("cached timeline = %v, want %v", got, want)
+	}
+
+	// Reads come from Redis. To prove it, we plant one of Tamo's own posts.
+	post(tamoToken)
+	c.rdb.ZAdd(ctx, "timeline:2", redis.Z{Score: 4, Member: 4})
+	c.call("GET", "/feed?limit=1", tamoToken, "", http.StatusOK, &tamoPage)
+	if len(tamoPage.Posts) != 1 || tamoPage.Posts[0].ID != 4 {
+		t.Fatalf("page = %+v, want post 4: the read didn't come from Redis", tamoPage.Posts)
 	}
 }

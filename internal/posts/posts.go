@@ -2,11 +2,13 @@
 package posts
 
 import (
+	"log/slog"
 	"net/http"
 	"time"
 	"unicode/utf8"
 
 	"github.com/RitochitGhosh/twitter/internal/platfrom/httpx"
+	"github.com/RitochitGhosh/twitter/internal/timeline"
 	"github.com/RitochitGhosh/twitter/internal/users"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,11 +23,13 @@ type Post struct {
 
 type Handler struct {
 	db *pgxpool.Pool
+	tl *timeline.Store
 }
 
-func New(db *pgxpool.Pool) *Handler {
+func New(db *pgxpool.Pool, tl *timeline.Store) *Handler {
 	return &Handler{
 		db: db,
+		tl: tl,
 	}
 }
 
@@ -53,6 +57,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.ServerError(w, r, err)
 		return
+	}
+
+	// The post is saved. If the fan out fails we log it, and the author still gets a 201.
+	if err := h.tl.Push(r.Context(), post.UserID, post.ID); err != nil {
+		slog.ErrorContext(r.Context(), "fan-out failed", "post", post.ID, "err", err)
 	}
 
 	httpx.JSON(w, http.StatusCreated, post)
