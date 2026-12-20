@@ -27,7 +27,7 @@ type client struct {
 
 func newClient(t *testing.T) *client {
 	db, rdb := testdb.New(t), testdb.Redis(t)
-	tl := timeline.New(db, rdb)
+	tl := timeline.New(db, rdb, 2)
 	u, p, f := users.New(db, tl), posts.New(db, tl), feed.New(db, tl)
 	mux := http.NewServeMux()
 
@@ -144,4 +144,42 @@ func TestTimeline(t *testing.T) {
 	if len(tamoPage.Posts) != 1 || tamoPage.Posts[0].ID != 4 {
 		t.Fatalf("page = %+v, want post 4: the read didn't come from Redis", tamoPage.Posts)
 	}
+}
+
+func TestBigAccount(t *testing.T) {
+	c := newClient(t) // in these tests, two followers make an account big
+	ctx := context.Background()
+
+	ritoToken, doomToken, tamoToken, samayToken := c.signup("rito"), c.signup("doom"), c.signup("tamo"), c.signup("samay")
+
+	c.call("POST", "/users/rito/follow", doomToken, "", http.StatusNoContent, nil)
+	c.call("POST", "/users/rito/follow", tamoToken, "", http.StatusNoContent, nil)
+
+	c.call("POST", "/users/samay/follow", doomToken, "", http.StatusNoContent, nil)
+	c.call("POST", "/users/samay/follow", doomToken, "", http.StatusNoContent, nil)
+
+	// Doom reads once, so he has a timeline for posts to land in.
+	c.call("GET", "/feed", doomToken, "", http.StatusOK, nil)
+	for _, token := range []string{
+		samayToken,
+		ritoToken,
+		samayToken,
+		ritoToken,
+	} {
+		c.call("POST", "/posts", token, `{"body": "hello"}`, http.StatusCreated, nil)
+	}
+
+	// Samay is small, so his posts were pushed to doom's timeline. Rito is big, so his were not.
+	got := c.rdb.ZRange(ctx, "timeline:2", 0, -1).Val()
+	if want := []string{"0", "1", "3"}; !slices.Equal(got, want) {
+		t.Fatalf("doom's timeline = %v, want = %v", got, want)
+	}
+
+	// And still, rito's newest post is on top if doom's feed.
+	var page feed.Page
+	c.call("GET", "/feed?limit=1", doomToken, "", http.StatusOK, &page)
+	if len(page.Posts) != 1 || page.Posts[0].ID != 4 {
+		t.Fatalf("page = %+v, want post 4, pulled from a big account", page.Posts)
+	}
+
 }

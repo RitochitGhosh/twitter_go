@@ -40,9 +40,14 @@ func (h *Handler) Follow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, err := h.db.Exec(r.Context(),
-		`INSERT INTO follows (follower_id, followee_id)
-		VALUES ($1, $2)
-		ON CONFLICT DO NOTHING`, ID(r.Context()), followee)
+		`WITH added AS (
+			INSERT INTO follows (follower_id, followee_id) VALUES($1, $2)
+			ON CONFLICT DO NOTHING
+			RETURNING followee_id
+		)
+		UPDATE users SET followers_count = followers_count + 1
+		WHERE id IN (SELECT followee_id FROM added)
+		`, ID(r.Context()), followee)
 	if err != nil {
 		httpx.ServerError(w, r, err)
 		return
@@ -64,8 +69,14 @@ func (h *Handler) Unfollow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, err := h.db.Exec(r.Context(),
-		`DELETE FROM follows
-		WHERE follower_id = $1 and followee_id = $2`, ID(r.Context()), followee)
+		`WITH removed AS (
+			DELETE FROM follows
+			WHERE follower_id = $1 and followee_id = $2
+			RETURNING followee_id
+		)
+		UPDATE user SET followers_count = followers_count - 1
+		WHERE id IN (SELECT followee_id FROM removed)
+		`, ID(r.Context()), followee)
 	if err != nil {
 		httpx.ServerError(w, r, err)
 		return

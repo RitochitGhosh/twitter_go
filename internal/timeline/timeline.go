@@ -3,8 +3,10 @@
 package timeline
 
 import (
+	"cmp"
 	"context"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -22,10 +24,11 @@ const ttl = 7 * 24 * time.Hour
 type Store struct {
 	db  *pgxpool.Pool
 	rdb *redis.Client
+	big int // followers that make an account big: its post are pulled, not pushed
 }
 
-func New(db *pgxpool.Pool, rdb *redis.Client) *Store {
-	return &Store{db: db, rdb: rdb}
+func New(db *pgxpool.Pool, rdb *redis.Client, big int) *Store {
+	return &Store{db: db, rdb: rdb, big: big}
 }
 
 // Key is unique identifier for a reader's timeline
@@ -34,6 +37,7 @@ func key(user int64) string {
 }
 
 // add puts a post into a timelinethat exists. A reader without one gets none.
+// lua script below
 var add = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then
 	return 0
@@ -45,9 +49,18 @@ return redis.call('ZREMRANGEBYRANK', KEYS[1], 1, -ARGV[2] - 1)
 // Fan out architecture
 // Push adds a post_id to the timelines of the people who is a follower of the author
 func (s *Store) Push(ctx context.Context, author, post int64) error {
-	rows, _ := s.db.Query(ctx, `SELECT follower_id FROM follows WHERE followee_id = $1`, author)
+	// A big account gets no rows here: its posts are pulled when a feed is read.
+	rows, _ := s.db.Query(ctx, `
+		SELECT follower_id
+		FROM follows
+		WHERE followee_id = $1 AND (
+			SELECT followers_count
+			FROM users
+			WHERE id = $1
+		) < $2
+	`, author, s.big)
 	followers, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
+	if err != nil || len(followers) == 0 {
 		return err
 	}
 
@@ -86,19 +99,34 @@ func (s *Store) Page(ctx context.Context, user, cursor int64, n int) ([]int64, e
 		return nil, err
 	}
 
-	if len(ids) < n || ids[n - 1] == 0 { // the timeline ends here: Postgres has the rest
-		return s.fromFollows(ctx, user, cursor, n)
+	if len(ids) < n || ids[n-1] == 0 { // the timeline ends here: Postgres has the rest
+		return s.fromFollows(ctx, user, cursor, n, 0)
 	}
 
-	return ids, nil
+	pulled, err := s.fromFollows(ctx, user, cursor, n, s.big)
+	if err != nil {
+		return nil, err
+	}
+
+	return merge(ids, pulled, n), nil
+}
+
+// merge joins two lists of post_ids into one, newest first, n at most.
+// A post that is in both lists come out oonce.
+func merge(a, b []int64, n int) []int64 {
+	ids := slices.Concat(a, b)
+	slices.SortFunc(ids, func (x, y int64) int { return cmp.Compare(y, x) })
+	ids = slices.Compact(ids)
+	return ids[:min(n, len(ids))]
 }
 
 // fromFollows is the slow way to a feed, straight from postgres: the newest posts
 // of every followed account with at least atLeast followers, sorted together.
-func (s *Store) fromFollows(ctx context.Context, user, cursor int64, n int) ([]int64, error) {
+func (s *Store) fromFollows(ctx context.Context, user, cursor int64, n, atLeast int) ([]int64, error) {
 	rows, _ := s.db.Query(ctx, `
 		SELECT p.id
 		FROM follows f
+		join users u ON u.id = f.followee_id AND u.followers_count >= $4
 		CROSS JOIN LATERAL (
 			SELECT id
 			FROM posts
@@ -109,7 +137,7 @@ func (s *Store) fromFollows(ctx context.Context, user, cursor int64, n int) ([]i
 		WHERE f.follower_id = $1
 		ORDER BY p.id DESC
 		LIMIT $3
-	`, user, cursor, n)
+	`, user, cursor, n, atLeast)
 
 	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
@@ -122,7 +150,7 @@ func (s *Store) build(ctx context.Context, user int64) error {
 		return err
 	}
 
-	ids, err := s.fromFollows(ctx, user, math.MaxInt64, Max)
+	ids, err := s.fromFollows(ctx, user, math.MaxInt64, Max, 0)
 	if err != nil {
 		return err
 	}
@@ -143,4 +171,3 @@ func (s *Store) build(ctx context.Context, user int64) error {
 func (s *Store) Drop(ctx context.Context, user int64) error {
 	return s.rdb.Del(ctx, key(user)).Err()
 }
-

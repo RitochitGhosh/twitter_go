@@ -142,10 +142,15 @@ Authorization: Bearer seed-token-2000
 GET {{base}}/feed?limit=2
 Authorization: Bearer seed-token-363
 
-### The biggest account posts (it has 29,620 followers)
+### The biggest account posts (it has 29,620 followers) (user-1)
 # @name bigPost
 POST {{base}}/posts
 Authorization: Bearer seed-token-1
 Content-Type: application/json
 
-{ "body": "hello, everybody" }
+{ "body": "still alive! crazy!" }
+
+### A follower of the biggest account reads their feed
+# @name fan
+GET {{base}}/feed?limit=2
+Authorization: Bearer seed-token-2
